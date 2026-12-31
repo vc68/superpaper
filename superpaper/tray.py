@@ -15,6 +15,16 @@ except ImportError as import_e:
           .format(import_e), file=sys.stderr)
     raise SystemExit(1)
 
+# Compatibility with newer pywin32 builds where VK_MEDIA_STOP was removed:
+# system_hotkey reads it at import time, so provide the standard value first.
+if platform.system() == "Windows":
+    try:
+        import win32con
+        if not hasattr(win32con, "VK_MEDIA_STOP"):
+            win32con.VK_MEDIA_STOP = 0xB2
+    except ImportError:
+        pass
+
 from superpaper.__version__ import __version__
 import superpaper.sp_logging as sp_logging
 import superpaper.sp_paths as sp_paths
@@ -133,7 +143,7 @@ class TaskBarIcon(wx.adv.TaskBarIcon):
                     check_queue_interval=0.05)
                 self.seen_binding = set()
                 self.register_hotkeys()
-            except ImportError as excep:
+            except Exception as excep:
                 sp_logging.G_LOGGER.info(
                     "WARNING: Could not import keyboard hotkey hook library, \
 hotkeys will not work. Exception: %s", excep)
@@ -153,7 +163,7 @@ hotkeys will not work. Exception: %s", excep)
                     from system_hotkey import (SystemHotkey, SystemHotkeyError,
                                             SystemRegisterError,
                                             UnregisterError, InvalidKeyError)
-                except ImportError as import_e:
+                except Exception as import_e:
                     sp_logging.G_LOGGER.info(
                         "WARNING: Could not import keyboard hotkey hook library, \
     hotkeys will not work. Exception: %s", import_e)

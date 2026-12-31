@@ -10,6 +10,8 @@ Compatibility and reliability update on top of upstream v2.2.1 (commit `9f8ad62`
 - **CLI without wxPython**: the CLI no longer imports the tray/GUI modules eagerly, and `show_message_dialog` falls back to printing when wxPython is missing or no `wx.App` exists (fixes `PyNoAppError` in CLI mode, upstream issue #168).
 - **Windows DPI awareness**: CLI mode now opts into per-monitor DPI awareness before querying monitors, so resolutions/coordinates are physical pixels on scaled displays.
 - **Optional pywin32**: on Windows, `wallpaper_windows.py` falls back to `SystemParametersInfoW` when `pywin32` is not installed, so CLI-only installs work.
+- **pywin32 312 / system_hotkey**: newer pywin32 builds no longer export `win32con.VK_MEDIA_STOP`, which made `system_hotkey` fail at import time; the constant is now provided before import, and hotkey import failures no longer crash the tray applet.
+- Windows portable build: `superpaper-win-portable-2.3.0.zip` (single-file exe built with PyInstaller, Python 3.13 + wxPython 4.4).
 - Added `pywin32` as a Windows-only dependency in `requirements_cli.txt` and `setup.py`; Linux-only packages are now marked with environment markers.
 
 ### Fixes
