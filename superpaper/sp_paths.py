@@ -10,7 +10,18 @@ if getattr(sys, 'frozen', False):
     PATH = os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))
 else:
     PATH = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-print(PATH)
+
+# Set SUPERPAPER_DEBUG=1 to print resolved paths during startup.
+_DEBUG = bool(os.environ.get("SUPERPAPER_DEBUG"))
+
+
+def _localappdata_path(*parts):
+    """Return a path under %LOCALAPPDATA%\\Superpaper, with a home fallback."""
+    base = os.getenv("LOCALAPPDATA")
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
+    return os.path.join(base, "Superpaper", *parts)
+
 
 def setup_config_path():
     """Sets up config path for settings and profiles.
@@ -20,18 +31,16 @@ def setup_config_path():
     Snap package uses SNAP_USER_DATA.
     On Windows and Mac use executable portable path for now.
     """
-    # from sp_logging import DEBUG, G_LOGGER
-
     if platform.system() == "Linux":
         if os.environ.get("SNAP_USER_DATA"):
             config_path = os.environ.get("SNAP_USER_DATA")
+            os.makedirs(config_path, exist_ok=True)
             return config_path
         else:
             config_path = xdg_path_setup("XDG_CONFIG_HOME",
                                         os.path.join(os.path.expanduser("~"),
                                                     ".config")
                                         )
-            # if DEBUG: G_LOGGER.info("config path: %s", config_path)
             return config_path
     elif platform.system() == "Windows":
         # Windows and Mac default to the old portable config behavior
@@ -39,9 +48,8 @@ def setup_config_path():
         # and test if it is writable:
         if not test_full_write_access(config_path) or test_git_path(PATH):
             # if it is not writable, use %LOCALAPPDATA%\Superpaper
-            config_path = os.path.join(os.getenv("LOCALAPPDATA"), "Superpaper")
-            if not os.path.isdir(config_path):
-                os.mkdir(config_path)
+            config_path = _localappdata_path()
+            os.makedirs(config_path, exist_ok=True)
         return config_path
     else:
         # Mac & other default to the old portable config behavior
@@ -55,12 +63,11 @@ def setup_cache_path():
     On Linux systems use XDG_CACHE_HOME standard. Snap package uses SNAP_USER_COMMON.
     On Windows and Mac use executable portable path (PATH/temp) for now.
     """
-    # from sp_logging import DEBUG, G_LOGGER
-
     if platform.system() == "Linux":
         if os.environ.get("SNAP_USER_COMMON"):
             common_path = os.environ.get("SNAP_USER_COMMON")
             temp_path = os.path.join(common_path, "temp")
+            os.makedirs(temp_path, exist_ok=True)
             return temp_path
         else:
             cache_path = xdg_path_setup("XDG_CACHE_HOME",
@@ -68,7 +75,6 @@ def setup_cache_path():
                                                     ".cache")
                                         )
             temp_path = os.path.join(cache_path, "temp")
-            # if DEBUG: G_LOGGER.info("temp path: %s", temp_path)
             return temp_path
     elif platform.system() == "Windows":
         # Windows and Mac default to the old portable temp behavior
@@ -77,9 +83,8 @@ def setup_cache_path():
         # and test if it is writable:
         if not test_full_write_access(parent_path) or test_git_path(PATH):
             # if it is not writable, use %LOCALAPPDATA%\Superpaper\temp
-            temp_path = os.path.join(os.getenv("LOCALAPPDATA"), os.path.join("Superpaper", "temp"))
-            if not os.path.isdir(temp_path):
-                os.mkdir(temp_path)
+            temp_path = _localappdata_path("temp")
+            os.makedirs(temp_path, exist_ok=True)
         return temp_path
     else:
         # Mac & other keep the old portable config behavior for now.
@@ -93,19 +98,15 @@ def xdg_path_setup(xdg_var, fallback_path):
     XDG_CONFIG_HOME, or fallback ~/.config/superpaper
     XDG_CACHE_HOME, or fallback ~/.cache/superpaper
     """
-
     xdg_home = os.environ.get(xdg_var)
     if xdg_home and os.path.isdir(xdg_home):
         xdg_path = os.path.join(xdg_home, "superpaper")
     else:
         xdg_path = os.path.join(fallback_path, "superpaper")
     # Check that the path exists and otherwise make it.
-    if os.path.isdir(xdg_path):
-        return xdg_path
-    else:
-        # default path didn't exist
-        os.mkdir(xdg_path)
-        return xdg_path
+    os.makedirs(xdg_path, exist_ok=True)
+    return xdg_path
+
 
 def test_full_write_access(path):
     try:
@@ -113,30 +114,40 @@ def test_full_write_access(path):
         os.mkdir(testdir)
         os.rmdir(testdir)
         return True
-    except PermissionError:
+    except OSError:
         # There is no access to create folders in path:
         return False
 
+
 def test_git_path(path):
-    if "github\superpaper" in path.lower():
+    """Return True when running from a source checkout.
+
+    Avoids writing profiles and temp files into a git working tree.
+    """
+    normalized = path.replace("\\", "/").lower()
+    if "github/superpaper" in normalized:
         return True
-    else:
-        return False
+    if os.path.isdir(os.path.join(path, ".git")):
+        return True
+    return False
 
 
 # Derivative paths
 CONFIG_PATH = setup_config_path()   # Save profiles and settings here.
-print(CONFIG_PATH)
 TEMP_PATH = setup_cache_path()     # Save adjusted wallpapers in here.
-if not os.path.isdir(TEMP_PATH):
-    os.mkdir(TEMP_PATH)
+os.makedirs(TEMP_PATH, exist_ok=True)
 PROFILES_PATH = os.path.join(CONFIG_PATH, "profiles")
-print(PROFILES_PATH)
 if not os.path.isdir(PROFILES_PATH):
     # Profiles folder didn't exist, so create it and copy example
     # profiles in there assuming it's a first time run.
-    os.mkdir(PROFILES_PATH)
+    os.makedirs(PROFILES_PATH, exist_ok=True)
     example_src = os.path.join(PATH, "superpaper/profiles")
     if os.path.isdir(example_src):
         for example_file in os.listdir(example_src):
             shutil.copy(os.path.join(example_src, example_file), PROFILES_PATH)
+
+if _DEBUG:
+    print("Superpaper PATH:", PATH)
+    print("Superpaper CONFIG_PATH:", CONFIG_PATH)
+    print("Superpaper PROFILES_PATH:", PROFILES_PATH)
+    print("Superpaper TEMP_PATH:", TEMP_PATH)

@@ -10,17 +10,17 @@ __author__ = "Henri Hänninen"
 
 import sys
 
-from superpaper.cli import cli_logic
-from superpaper.tray import tray_loop
-from superpaper.spanmode import set_spanmode
 
 def main():
     """Runs tray applet if no command line arguments are passed, CLI parsing otherwise."""
-    set_spanmode()
     if len(sys.argv) <= 1:
+        from superpaper.spanmode import set_spanmode
+        from superpaper.tray import tray_loop
+        set_spanmode()
         tray_loop()
     else:
-        cli_logic()
+        from superpaper.cli import cli_logic
+        sys.exit(cli_logic())
 
 
 if __name__ == "__main__":

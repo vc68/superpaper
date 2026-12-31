@@ -65,8 +65,8 @@ def read_active_profile():
         rp_file = open(fname, "r", encoding="utf-8")
         try:
             for line in rp_file:     # loop through line by line
-                line.rstrip("\r\n")
-                profname = line
+                line = line.rstrip("\r\n")
+                profname = line.strip()
                 # if sp_logging.DEBUG:
                 #     sp_logging.G_LOGGER.info("read profile name from 'running_profile': %s",
                 #                              profname)
@@ -288,8 +288,10 @@ class ProfileData(object):
         profile_file = open(parse_file, "r", encoding="utf-8")
         try:
             for line in profile_file:
-                line.strip()
-                words = line.split("=")
+                line = line.strip()
+                if not line:
+                    continue
+                words = line.split("=", 1)
                 if words[0] == "name":
                     self.name = words[1].strip()
                 elif words[0] == "spanmode":
@@ -435,7 +437,7 @@ class ProfileData(object):
         if self.ppi_array:
             max_density = max(self.ppi_array)
         else:
-            sp_logging.G_LOGGER("Couldn't compute relative densities: %s, %s", self.name, self.file)
+            sp_logging.G_LOGGER.info("Couldn't compute relative densities: %s, %s", self.name, self.file)
             return 1
         for ppi in self.ppi_array:
             self.ppi_array_relative_density.append((1 / max_density) * float(ppi))
@@ -448,7 +450,7 @@ class ProfileData(object):
         if self.ppi_array:
             max_ppi = max(self.ppi_array)
         else:
-            sp_logging.G_LOGGER("Couldn't compute relative densities: %s, %s", self.name, self.file)
+            sp_logging.G_LOGGER.info("Couldn't compute relative densities: %s, %s", self.name, self.file)
             return 1
         
         bez_px_offs=[0]   # never offset 1st disp, anchor to it.
@@ -549,6 +551,10 @@ Use absolute paths for best reliabilty.".format(path)
         def next_wallpaper_files(self, peek=False):
             """Calls its internal iterators to give the next image for each monitor."""
             files = []
+            if any(not iterable.files for iterable in self.iterators):
+                sp_logging.G_LOGGER.info(
+                    "No image files were found for one or more displays in the profile.")
+                return []
             for iterable in self.iterators:
                 if peek:
                     next_image = iterable.__peek__()
@@ -647,8 +653,8 @@ class CLIProfileData(ProfileData):
             off_pairs = [tuple(p) for p in off_pairs_zip]
             for off, i in zip(off_pairs, range(len(self.manual_offsets))):
                 self.manual_offsets[i] = off
-            for pair in self.manual_offsets:
-                self.manual_offsets[self.manual_offsets.index(pair)] = (int(pair[0]), int(pair[1]))
+            self.manual_offsets = [(int(pair[0]), int(pair[1]))
+                                   for pair in self.manual_offsets]
 
         for item in files:
             self.files.append(os.path.realpath(item))

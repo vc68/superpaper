@@ -11,14 +11,17 @@ import configparser
 import math
 import os
 import platform
+import shlex
 import subprocess
 import sys
+import time
 from operator import itemgetter
 from threading import Lock, Thread, Timer
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from screeninfo import get_monitors
 
+from superpaper import desktop_detect
 import superpaper.perspective as persp
 import superpaper.sp_logging as sp_logging
 from superpaper.message_dialog import show_message_dialog
@@ -30,14 +33,7 @@ Image.MAX_IMAGE_PIXELS = None # 715827880 would be 4x default max.
 
 def running_kde():
     """Detect if running in a KDE session."""
-    d_ses = os.environ.get("DESKTOP_SESSION")
-    if d_ses and ("plasma" in d_ses or "kde" in d_ses):
-        return True
-    kde_f_ses = os.environ.get("KDE_FULL_SESSION")
-    xdg_ses_dtop = os.environ.get("XDG_SESSION_DESKTOP")
-    if kde_f_ses == "true" or xdg_ses_dtop == "KDE":
-        return True
-    return False
+    return desktop_detect.is_kde()
 
 if platform.system() == "Windows":
     from superpaper.wallpaper_windows import set_wallpaper_win
@@ -851,12 +847,23 @@ def get_display_data():
     """
     # https://github.com/rr-/screeninfo
     global NUM_DISPLAYS, RESOLUTION_ARRAY, DISPLAY_OFFSET_ARRAY
+    if platform.system() == "Windows":
+        try:
+            from superpaper.wallpaper_windows import enable_dpi_awareness
+            enable_dpi_awareness()
+        except Exception:
+            pass
     RESOLUTION_ARRAY = []
     DISPLAY_OFFSET_ARRAY = []
     monitors = get_monitors()
-    while not monitors:
-        monitors = get_monitors()
+    retries = 0
+    while not monitors and retries < 10:
+        retries += 1
         sp_logging.G_LOGGER.info("Had to re-query for display data.")
+        time.sleep(0.2)
+        monitors = get_monitors()
+    if not monitors:
+        raise RuntimeError("No displays were found. Cannot continue without monitor data.")
     NUM_DISPLAYS = len(monitors)
 
     display_list = []
@@ -1139,15 +1146,20 @@ def span_single_image_simple(profile, force):
     desktop canvas. Since no corrections are applied, no offset dependent
     cuts are needed and so this should work on any monitor arrangement.
     """
-    file = profile.next_wallpaper_files()[0]
+    files = profile.next_wallpaper_files()
+    if not files:
+        sp_logging.G_LOGGER.info("No wallpaper image files were found for the profile.")
+        return 1
+    file = files[0]
     if sp_logging.DEBUG:
         sp_logging.G_LOGGER.info(file)
     try:
         img = Image.open(file)
         img = ImageOps.exif_transpose(img)
-    except UnidentifiedImageError:
-        sp_logging.G_LOGGER.info(("Opening image '%s' failed with PIL.UnidentifiedImageError."
-                                  "It could be corrupted or is of foreign type."), file)
+    except (UnidentifiedImageError, OSError) as excep:
+        sp_logging.G_LOGGER.info(("Opening image '%s' failed (%s). "
+                                  "It could be corrupted or is of foreign type."), file, excep)
+        return 1
     canvas_tuple = tuple(compute_canvas(RESOLUTION_ARRAY, DISPLAY_OFFSET_ARRAY))
     img_resize = resize_to_fill(img, canvas_tuple)
 
@@ -1203,14 +1215,18 @@ def span_single_image_advanced(profile, force):
     Further description todo.
     """
     files = profile.next_wallpaper_files()
+    if not files:
+        sp_logging.G_LOGGER.info("No wallpaper image files were found for the profile.")
+        return 1
     if sp_logging.DEBUG:
         sp_logging.G_LOGGER.info(files)
     try:
         img_list = [Image.open(fil) for fil in files]
         img_list = [ImageOps.exif_transpose(img) for img in img_list]
-    except UnidentifiedImageError:
-        sp_logging.G_LOGGER.info(("Opening image '%s' failed with PIL.UnidentifiedImageError."
-                                  "It could be corrupted or is of foreign type."), files)
+    except (UnidentifiedImageError, OSError) as excep:
+        sp_logging.G_LOGGER.info(("Opening image '%s' failed (%s). "
+                                  "It could be corrupted or is of foreign type."), files, excep)
+        return 1
 
     # Cropping now sections of the image to be shown, USE EFFECTIVE WORKING
     # SIZES. Also EFFECTIVE SIZE Offsets are now required.
@@ -1315,6 +1331,9 @@ def set_multi_image_wallpaper(profile, force):
     the resulting image as the wallpaper.
     """
     files = profile.next_wallpaper_files()
+    if not files:
+        sp_logging.G_LOGGER.info("No wallpaper image files were found for the profile.")
+        return 1
     if sp_logging.DEBUG:
         sp_logging.G_LOGGER.info(str(files))
     img_resized = []
@@ -1323,9 +1342,10 @@ def set_multi_image_wallpaper(profile, force):
         try:
             image = Image.open(file)
             image = ImageOps.exif_transpose(image)
-        except UnidentifiedImageError:
-            sp_logging.G_LOGGER.info(("Opening image '%s' failed with PIL.UnidentifiedImageError."
-                                      "It could be corrupted or is of foreign type."), file)
+        except (UnidentifiedImageError, OSError) as excep:
+            sp_logging.G_LOGGER.info(("Opening image '%s' failed (%s). "
+                                      "It could be corrupted or is of foreign type."), file, excep)
+            return 1
         img_resized.append(resize_to_fill(image, res))
     canvas_tuple = tuple(compute_canvas(RESOLUTION_ARRAY, DISPLAY_OFFSET_ARRAY))
     combined_image = Image.new("RGB", canvas_tuple, color=0)
@@ -1393,10 +1413,16 @@ def set_wallpaper(outputfile, force=False, source_files=None):
         sp_logging.G_LOGGER.info("Unknown platform.system(): %s", pltform)
     script_file = os.path.join(CONFIG_PATH, "run-after-wp-change.py")
     if os.path.isfile(script_file):
-        subprocess.run(["python3",
-                        script_file,
-                        outputfile,
-                        source_files])
+        script_args = [sys.executable, script_file, outputfile]
+        if source_files:
+            if isinstance(source_files, (list, tuple)):
+                script_args.extend(str(item) for item in source_files)
+            else:
+                script_args.append(str(source_files))
+        try:
+            subprocess.run(script_args, check=False)
+        except OSError as excep:
+            sp_logging.G_LOGGER.info("Running run-after-wp-change.py failed: %s", excep)
     return 0
 
 def set_wallpaper_macos(outputfile, image_piece_list = None, force = False):
@@ -1454,90 +1480,92 @@ def set_wallpaper_macos(outputfile, image_piece_list = None, force = False):
         remove_old_temp_files(outputfile)
 
 
+def _gsettings_set(schema, key, value):
+    """Set a gsettings key, falling back to PATH lookup for gsettings."""
+    try:
+        subprocess.run(["/usr/bin/gsettings", "set", schema, key, value], check=False)
+    except OSError:
+        try:
+            subprocess.run(["gsettings", "set", schema, key, value], check=False)
+        except OSError:
+            sp_logging.G_LOGGER.info("gsettings was not found, could not set %s %s.", schema, key)
+
+
 def set_wallpaper_linux(outputfile, force=False):
     """
     Wallpaper setter for Linux hosts.
 
-    Functionality is based on the DESKTOP_SESSION environment variable,
-    if it is not set, like often on window managers such as i3, the default
+    Functionality is based on desktop session environment variables,
+    if they are not set, like often on window managers such as i3, the default
     behavior is to attempt to use feh as the communication layer with the
     desktop.
 
-    On systems where the variable is set, a native way of setting the
+    On systems where a session is detected, a native way of setting the
     wallpaper can be used. These are DE specific.
     """
-    file = "file://" + outputfile
+    try:
+        from pathlib import Path
+        file = Path(outputfile).as_uri()
+    except (ValueError, OSError):
+        file = "file://" + outputfile
     set_command = G_SET_COMMAND_STRING
     if sp_logging.DEBUG:
         sp_logging.G_LOGGER.info(file)
+        sp_logging.G_LOGGER.info("DESKTOP_SESSION is: '%s'", os.environ.get("DESKTOP_SESSION"))
 
-    desk_env = os.environ.get("DESKTOP_SESSION")
-    if sp_logging.DEBUG:
-        sp_logging.G_LOGGER.info("DESKTOP_SESSION is: '%s'", desk_env)
-
+    # A user configured custom command takes precedence over DE detection.
     if set_command != "":
         if set_command == "feh":
             sp_logging.G_LOGGER.info("Using 'feh' command mode!")
-            subprocess.run(["feh", "--bg-scale", "--no-xinerama", outputfile])
+            subprocess.run(["feh", "--bg-scale", "--no-xinerama", outputfile], check=False)
         else:
-            command_string_list = set_command.split()
-            formatted_command = []
-            for term in command_string_list:
-                formatted_command.append(term.format(image=outputfile))
-            sp_logging.G_LOGGER.info("Formatted custom command is: '%s'", formatted_command)
-            subprocess.run(formatted_command)
-    if desk_env:
-        if desk_env in ["gnome", "gnome-wayland", "gnome-xorg",
-                          "unity", "ubuntu",
-                          "pantheon", "budgie-desktop",
-                          "pop"]:
-            subprocess.run(["/usr/bin/gsettings", "set",
-                            "org.gnome.desktop.background", "picture-uri-dark",
-                            file])
-            subprocess.run(["/usr/bin/gsettings", "set",
-                            "org.gnome.desktop.background", "picture-uri",
-                            file])
-        elif desk_env in ["cinnamon"] or "cinnamon" in desk_env.lower():
-            subprocess.run(["/usr/bin/gsettings", "set",
-                            "org.cinnamon.desktop.background", "picture-uri",
-                            file])
-        elif desk_env in ["mate"]:
-            subprocess.run(["/usr/bin/gsettings",
-                            "set",
-                            "org.mate.background",
-                            "picture-filename",
-                            outputfile])
-        elif desk_env in ["xfce", "xubuntu", "ubuntustudio"]:
-            xfce_actions(outputfile)
-        elif desk_env.lower() == "lubuntu" or "lxqt" in desk_env.lower():
             try:
-                subprocess.run(["pcmanfm", "-w", outputfile])
+                command_string_list = shlex.split(set_command)
+            except ValueError as excep:
+                sp_logging.G_LOGGER.info("Could not parse set_command: %s", excep)
+                command_string_list = set_command.split()
+            formatted_command = [term.format(image=outputfile) for term in command_string_list]
+            sp_logging.G_LOGGER.info("Formatted custom command is: '%s'", formatted_command)
+            subprocess.run(formatted_command, check=False)
+        return
+
+    desk_env = os.environ.get("DESKTOP_SESSION", "")
+    if desk_env or desktop_detect.desktop_tokens():
+        if desktop_detect.is_gnome_family():
+            _gsettings_set("org.gnome.desktop.background", "picture-uri-dark", file)
+            _gsettings_set("org.gnome.desktop.background", "picture-uri", file)
+        elif desktop_detect.is_cinnamon():
+            _gsettings_set("org.cinnamon.desktop.background", "picture-uri", file)
+        elif desktop_detect.is_mate():
+            _gsettings_set("org.mate.background", "picture-filename", outputfile)
+        elif desktop_detect.is_xfce():
+            xfce_actions(outputfile)
+        elif desktop_detect.is_lxqt():
+            try:
+                subprocess.run(["pcmanfm", "-w", outputfile], check=False)
             except OSError:
                 try:
-                    subprocess.run(["pcmanfm-qt", "-w", outputfile])
+                    subprocess.run(["pcmanfm-qt", "-w", outputfile], check=False)
                 except OSError:
                     sp_logging.G_LOGGER.info("Exception: failure to find either command \
 'pcmanfm' or 'pcmanfm-qt'. Exiting.")
                     sys.exit(1)
-        # elif desk_env in ["/usr/share/xsessions/plasma", "plasma"]:
         elif running_kde():
             kdeplasma_actions(outputfile, force)
-        elif "i3" in desk_env or desk_env in ["/usr/share/xsessions/bspwm"]:
-            subprocess.run(["feh", "--bg-scale", "--no-xinerama", outputfile])
+        elif ("i3" in desk_env.lower() or "i3" in desktop_detect.desktop_tokens()
+              or desk_env == "/usr/share/xsessions/bspwm"):
+            subprocess.run(["feh", "--bg-scale", "--no-xinerama", outputfile], check=False)
         else:
-            if set_command == "":
-                message = "Your DE could not be detected to set the wallpaper. \
+            message = "Your DE could not be detected to set the wallpaper. \
 You need to set the 'set_command' option in your \
 settings file superpaper/general_settings. Exiting."
-                sp_logging.G_LOGGER.info(message)
-                show_message_dialog(message, "Error")
-                sys.exit(1)
-            else:
-                os.system(set_command.format(image=outputfile))
+            sp_logging.G_LOGGER.info(message)
+            show_message_dialog(message, "Error")
+            sys.exit(1)
     else:
         sp_logging.G_LOGGER.info("DESKTOP_SESSION variable is empty, \
 attempting to use feh to set the wallpaper.")
-        subprocess.run(["feh", "--bg-scale", "--no-xinerama", outputfile])
+        subprocess.run(["feh", "--bg-scale", "--no-xinerama", outputfile], check=False)
 
 def set_wallpaper_piecewise(image_piece_list):
     """

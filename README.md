@@ -2,6 +2,8 @@
 
 Superpaper is an advanced multi monitor wallpaper manager for **Linux** and **Windows** operating systems, with partial support (no hotkeys) for **MacOS**.
 
+> **Fork note:** This repository is a fork of [hhannine/superpaper](https://github.com/hhannine/superpaper). It keeps the upstream feature set and adds compatibility and reliability fixes for newer Python, NumPy, Pillow and desktop environments. See [CHANGELOG.md](./CHANGELOG.md) for the full list of changes.
+
 ![](https://raw.githubusercontent.com/hhannine/Superpaper/branch-resources/readme-banner.jpg)
 ![](https://raw.githubusercontent.com/hhannine/Superpaper/branch-resources/gui-screenshot.png)
 

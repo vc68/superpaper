@@ -7,6 +7,14 @@ import subprocess
 import sys
 from threading import Lock
 
+try:
+    import wx
+    import wx.adv
+except ImportError as import_e:
+    print("ERROR: wxPython is required for the tray applet but could not be imported: {}"
+          .format(import_e), file=sys.stderr)
+    raise SystemExit(1)
+
 from superpaper.__version__ import __version__
 import superpaper.sp_logging as sp_logging
 import superpaper.sp_paths as sp_paths
@@ -14,18 +22,10 @@ import superpaper.wallpaper_processing as wpproc
 from superpaper.gui import ConfigFrame
 from superpaper.configuration_dialogs import SettingsFrame, HelpFrame
 from superpaper.message_dialog import show_message_dialog
-from superpaper.data import (GeneralSettingsData,
+from superpaper.data import (GeneralSettingsData, ProfileData,
     list_profiles, open_profile, read_active_profile, write_active_profile)
 from superpaper.wallpaper_processing import (get_display_data,
     run_profile_job, quick_profile_job, change_wallpaper_job)
-
-try:
-    import wx
-    import wx.adv
-except ImportError as import_e:
-    sp_logging.G_LOGGER.info("Failed to define tray applet classes. Is wxPython installed?")
-    sp_logging.G_LOGGER.info(import_e)
-    exit()
 
 
 
@@ -89,7 +89,24 @@ class TaskBarIcon(wx.adv.TaskBarIcon):
         # Should now return an object if a previous profile was written or
         # None if no previous data was found
         if STARTUP_PROFILE:
-            self.active_profile = self.get_profile_by_name(STARTUP_PROFILE)
+            # STARTUP_PROFILE can be a profile name or an absolute .profile path
+            # (the CLI passes the full path).
+            self.active_profile = None
+            startup_abs = os.path.abspath(STARTUP_PROFILE)
+            for prof in self.list_of_profiles:
+                if (prof.name == STARTUP_PROFILE or
+                        os.path.abspath(prof.file) == startup_abs):
+                    self.active_profile = prof
+                    break
+            if self.active_profile is None and os.path.isfile(STARTUP_PROFILE):
+                try:
+                    self.active_profile = ProfileData(STARTUP_PROFILE)
+                except Exception as excep:
+                    sp_logging.G_LOGGER.info(
+                        "Could not load startup profile '%s': %s", STARTUP_PROFILE, excep)
+            if self.active_profile is None:
+                sp_logging.G_LOGGER.info(
+                    "Startup profile '%s' was not found in profiles.", STARTUP_PROFILE)
         else:
             prev_active_prof = read_active_profile()
             if prev_active_prof:

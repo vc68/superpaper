@@ -9,7 +9,7 @@ import superpaper.sp_logging as sp_logging
 from superpaper.data import CLIProfileData
 import superpaper.wallpaper_processing as wpproc
 from superpaper.wallpaper_processing import get_display_data, refresh_display_data, change_wallpaper_job
-from superpaper.tray import tray_loop
+from superpaper.spanmode import set_spanmode
 
 
 def cli_logic():
@@ -52,8 +52,6 @@ def cli_logic():
     if args.debug:
         sp_logging.DEBUG = True
         sp_logging.G_LOGGER.setLevel(logging.INFO)
-        # Install exception handler
-        # sys.excepthook = custom_exception_handler
         sp_logging.CONSOLE_HANDLER = logging.StreamHandler()
         sp_logging.G_LOGGER.addHandler(sp_logging.CONSOLE_HANDLER)
         sp_logging.G_LOGGER.info("Input images: {}".format(args.setimages))
@@ -64,67 +62,83 @@ def cli_logic():
         sp_logging.G_LOGGER.info("User defined command: {}".format(args.command))
         sp_logging.G_LOGGER.info("Debugging: {}".format(args.debug))
     if args.debug and len(sys.argv) == 2:
+        from superpaper.tray import tray_loop
         tray_loop()
-    else:
-        if args.setimages and not args.profile:
-            for filename in args.setimages:
-                if filename and not os.path.isfile(filename):
-                    sp_logging.G_LOGGER.error("Exception: One of the passed image names was not \
+        return 0
+
+    if args.setimages and not args.profile:
+        for filename in args.setimages:
+            if filename and not os.path.isfile(filename):
+                sp_logging.G_LOGGER.error("Exception: One of the passed image names was not \
 a file: (%s). Exiting.", filename)
-                    exit()
-        elif args.profile and not args.setimages:
-            if os.path.isfile(os.path.join(sp_paths.PROFILES_PATH, args.profile + ".profile")):
-                tray_loop(profile=os.path.join(sp_paths.PROFILES_PATH, args.profile + ".profile"))
-            else:
-                sp_logging.G_LOGGER.error("Exception: No profile was found by the given name: \
-(%s). Exiting.", args.profile)
-                sp_logging.G_LOGGER.error("Valid profile names are: \
-(%s)", sorted([os.path.splitext(fname)[0] for fname in os.listdir(sp_paths.PROFILES_PATH)]))
-                exit()
+                return 1
+    elif args.profile and not args.setimages:
+        profile_path = os.path.join(sp_paths.PROFILES_PATH, args.profile + ".profile")
+        if os.path.isfile(profile_path):
+            from superpaper.tray import tray_loop
+            tray_loop(profile=profile_path)
+            return 0
         else:
-            sp_logging.G_LOGGER.info("""Exception: You must pass either image(s) to set as \
+            sp_logging.G_LOGGER.error("Exception: No profile was found by the given name: \
+(%s). Exiting.", args.profile)
+            try:
+                valid = sorted([os.path.splitext(fname)[0]
+                                for fname in os.listdir(sp_paths.PROFILES_PATH)
+                                if fname.endswith(".profile")])
+            except OSError:
+                valid = []
+            sp_logging.G_LOGGER.error("Valid profile names are: (%s)", valid)
+            return 1
+    else:
+        sp_logging.G_LOGGER.info("""Exception: You must pass either image(s) to set as \
 wallpaper with '-s' or '--setimages', or a profile \
 to start Superpaper with using '-p' or '--profile'. \
 Exiting.""")
-            exit()
-        if args.perspective:
-            refresh_display_data()
-            if args.perspective not in wpproc.G_ACTIVE_DISPLAYSYSTEM.perspective_dict:
-                sp_logging.G_LOGGER.error("Exception: Valid perspective profile names are: \
+        return 1
+
+    if args.perspective:
+        refresh_display_data()
+        if args.perspective not in wpproc.G_ACTIVE_DISPLAYSYSTEM.perspective_dict:
+            sp_logging.G_LOGGER.error("Exception: Valid perspective profile names are: \
 %s." % list(wpproc.G_ACTIVE_DISPLAYSYSTEM.perspective_dict.keys()))
-                exit()
-        spangrp = None
-        if args.spangroups:
-            # Parse spangroups
-            spangrp = []
-            for grp in args.spangroups:
-                        try:
-                            ids = [int(idx) for idx in grp]
-                            spangrp.append(sorted(list(set(ids)))) # drop duplicates
-                        except ValueError:
-                            sp_logging.G_LOGGER.error("Exception: One of the display ids \
+            return 1
+    spangrp = None
+    if args.spangroups:
+        # Parse spangroups
+        spangrp = []
+        for grp in args.spangroups:
+            try:
+                ids = [int(idx) for idx in grp]
+                spangrp.append(sorted(list(set(ids))))  # drop duplicates
+            except ValueError:
+                sp_logging.G_LOGGER.error("Exception: One of the display ids \
 was not an integer: {}. Exiting.".format(grp))
-                            exit()
-        if args.offsets and len(args.offsets) % 2 != 0:
-            sp_logging.G_LOGGER.error("Exception: Number of offset pixels not even. \
+                return 1
+    if args.offsets and len(args.offsets) % 2 != 0:
+        sp_logging.G_LOGGER.error("Exception: Number of offset pixels not even. \
 If passing manual offsets, give width and height offset for each display, even if \
 not actually offsetting every display. Exiting.")
-            exit()
-        if args.command:
-            if len(args.command) > 1:
-                sp_logging.G_LOGGER.error("Exception: Remember to put the \
+        return 1
+    if args.command:
+        if len(args.command) > 1:
+            sp_logging.G_LOGGER.error("Exception: Remember to put the \
 custom command in quotes. Exiting.")
-                exit()
-            wpproc.G_SET_COMMAND_STRING = args.command[0]
+            return 1
+        wpproc.G_SET_COMMAND_STRING = args.command[0]
 
-        get_display_data()
-        refresh_display_data()
-        profile = CLIProfileData(args.setimages,
-                                 args.advanced,
-                                 args.perspective,
-                                 spangrp,
-                                 args.offsets
-                                )
-        job_thread = change_wallpaper_job(profile, force=True)
-        job_thread.join()
-        return 0
+    # Apply spanning mode only after argument validation succeeded.
+    set_spanmode()
+    get_display_data()
+    refresh_display_data()
+    profile = CLIProfileData(args.setimages,
+                             args.advanced,
+                             args.perspective,
+                             spangrp,
+                             args.offsets
+                            )
+    job_thread = change_wallpaper_job(profile, force=True)
+    if job_thread is None:
+        sp_logging.G_LOGGER.error("Exception: Unknown wallpaper span mode. Exiting.")
+        return 1
+    job_thread.join()
+    return 0
