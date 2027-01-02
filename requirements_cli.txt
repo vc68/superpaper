@@ -1,7 +1,0 @@
-# Minimal dependencies for CLI-only usage (no wxPython needed).
-# On Windows pywin32 is optional; without it Superpaper falls back to
-# SystemParametersInfoW for setting the wallpaper.
-Pillow>=7.0.0
-screeninfo>=0.6.1
-numpy>=1.18.0
-pywin32; sys_platform == "win32"

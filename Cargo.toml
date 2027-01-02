@@ -1,0 +1,57 @@
+[package]
+name = "superpaper"
+version = "3.0.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["Henri Hänninen", "vc68 and Superpaper contributors"]
+description = "Advanced multi-monitor wallpaper manager with PPI, bezel and perspective corrections"
+license = "MIT"
+repository = "https://github.com/vc68/superpaper"
+readme = "README.md"
+keywords = ["wallpaper", "multi-monitor", "desktop", "background", "slideshow"]
+categories = ["gui", "command-line-utilities"]
+
+[lib]
+name = "superpaper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "superpaper"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive", "wrap_help"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+dirs = "7.0"
+shell-words = "1.1"
+rayon = "1.12"
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "webp",
+    "bmp",
+    "tiff",
+    "gif",
+] }
+fast_image_resize = { version = "6.2", features = ["image", "rayon"] }
+display-info = "0.5"
+egui = "0.38"
+eframe = { version = "0.38", default-features = false, features = [
+    "glow",
+    "x11",
+    "wayland",
+    "default_fonts",
+    "clipboard",
+] }
+global-hotkey = "0.11"
+log = { version = "0.4", features = ["std"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
