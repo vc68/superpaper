@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# The only Python file left is an example hook script, not application code.
+example-script/*.py linguist-documentation
